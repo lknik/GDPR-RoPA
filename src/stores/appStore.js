@@ -35,13 +35,45 @@ import { cloneForIdb, putSafe as putSafeHelper, putManySafe as putManySafeHelper
 import { normalizeOpObject, normalizeRopaObject } from './lib/normalizeRecords'
 import { hasPower } from './lib/permissions'
 
+const IDB_CHANNEL = 'copperleaf:idb'
+
 const LEGACY_STORAGE_KEY = 'copperleaf-audit-desk:v0'
+const DB_NAME = 'copperleaf-audit-desk'
+const IDB_NAME_OVERRIDE_KEY = 'copperleaf:idb_name_override'
 
 export const useAppStore = defineStore('app', () => {
   const db = ref(null)
   const ready = ref(false)
   const busy = ref(false)
   const lastError = ref(null)
+
+  
+  
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const bc = new BroadcastChannel(IDB_CHANNEL)
+      bc.onmessage = ev => {
+        const msg = ev?.data
+        if (!msg || typeof msg !== 'object') return
+        if (msg.type !== 'please-close-db') return
+        
+        try {
+          const override = localStorage.getItem(IDB_NAME_OVERRIDE_KEY)
+          const active = override && override.trim() ? override.trim() : DB_NAME
+          if (msg.dbName && msg.dbName !== DB_NAME && msg.dbName !== active) return
+        } catch {
+          if (msg.dbName && msg.dbName !== DB_NAME) return
+        }
+        try {
+          db.value?.close?.()
+        } catch {
+          
+        }
+      }
+    }
+  } catch {
+    
+  }
 
   const settings = ref(makeDefaultSettings())
 
@@ -315,6 +347,83 @@ export const useAppStore = defineStore('app', () => {
     breachIncidents.value = Array.isArray(incidentList) ? incidentList : []
   }
 
+  async function backfillOperationsOwnership() {
+    if (!db.value) return
+
+    
+    
+    const chainOwners = new Map()
+    for (const ropa of ropaEntries.value) {
+      const chainIds = Array.isArray(ropa?.linked_operation_chain_refs) ? ropa.linked_operation_chain_refs : []
+      for (const chainId of chainIds) {
+        if (!chainOwners.has(chainId)) chainOwners.set(chainId, new Set())
+        chainOwners.get(chainId).add(ropa.ropa_id)
+      }
+    }
+
+    let updatedChainsCount = 0
+    const updatedChains = []
+    for (const chain of operationChains.value) {
+      if (!chain || typeof chain !== 'object') continue
+      if (chain.ropa_id) continue
+      const owners = chainOwners.get(chain.operation_chain_id)
+      if (!owners || owners.size !== 1) continue
+      const ropaId = Array.from(owners)[0]
+      const next = { ...chain, ropa_id: ropaId, updated_at: nowIso() }
+      updatedChains.push(next)
+      updatedChainsCount += 1
+    }
+
+    if (updatedChains.length > 0) {
+      await putManySafe('operation_chains', updatedChains)
+      const byId = Object.fromEntries(updatedChains.map(c => [c.operation_chain_id, c]))
+      operationChains.value = operationChains.value.map(c => (byId[c.operation_chain_id] ? byId[c.operation_chain_id] : c))
+    }
+
+    const chainOwnerById = Object.fromEntries(operationChains.value.map(c => [c.operation_chain_id, c.ropa_id || null]))
+
+    const stepOwners = new Map()
+    for (const v of operationChainVersions.value) {
+      const chainId = v?.parent_object_id
+      if (!chainId) continue
+      const ropaId = chainOwnerById[chainId]
+      if (!ropaId) continue
+      for (const stepId of collectOperationIdsFromFlowPayload(v?.payload)) {
+        if (!stepId) continue
+        if (!stepOwners.has(stepId)) stepOwners.set(stepId, new Set())
+        stepOwners.get(stepId).add(ropaId)
+      }
+    }
+
+    let updatedStepsCount = 0
+    const updatedSteps = []
+    for (const step of operationSteps.value) {
+      if (!step || typeof step !== 'object') continue
+      if (step.ropa_id) continue
+      const owners = stepOwners.get(step.operation_step_id)
+      if (!owners || owners.size !== 1) continue
+      const ropaId = Array.from(owners)[0]
+      const next = { ...step, ropa_id: ropaId, updated_at: nowIso() }
+      updatedSteps.push(next)
+      updatedStepsCount += 1
+    }
+
+    if (updatedSteps.length > 0) {
+      await putManySafe('operation_steps', updatedSteps)
+      const byId = Object.fromEntries(updatedSteps.map(s => [s.operation_step_id, s]))
+      operationSteps.value = operationSteps.value.map(s => (byId[s.operation_step_id] ? byId[s.operation_step_id] : s))
+    }
+
+    if (updatedChainsCount || updatedStepsCount) {
+      await appendAudit({
+        action_type: 'migrate',
+        object_type: 'workspace',
+        object_id: 'workspace',
+        change_summary: `Backfilled ownership: chains=${updatedChainsCount}, steps=${updatedStepsCount}`
+      })
+    }
+  }
+
   async function ensureSeedData() {
     if (ropaEntries.value.length > 0) return
 
@@ -322,6 +431,7 @@ export const useAppStore = defineStore('app', () => {
     ropa.name = 'New processing activity'
 
     const chain = makeDefaultOperationChain()
+    chain.ropa_id = ropa.ropa_id
     chain.name = 'Operations (draft)'
     chain.description = 'Draft operations chain. Add steps, then approve versions.'
 
@@ -397,6 +507,7 @@ export const useAppStore = defineStore('app', () => {
       if (stored?.value) settings.value = stored.value
       await migrateFromV0IfNeeded()
       await loadAll()
+      await backfillOperationsOwnership()
       await ensureSeedData()
       ready.value = true
     } catch (e) {
@@ -407,6 +518,9 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function hardResetWorkspace() {
+    busy.value = true
+    lastError.value = null
+    ready.value = false
     try {
       localStorage.removeItem(LEGACY_STORAGE_KEY)
     } catch {
@@ -419,14 +533,70 @@ export const useAppStore = defineStore('app', () => {
       
     }
 
-    await new Promise(resolve => {
-      const req = indexedDB.deleteDatabase('copperleaf-audit-desk')
-      req.onsuccess = () => resolve(true)
-      req.onerror = () => resolve(true)
-      req.onblocked = () => resolve(true)
+    
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(IDB_CHANNEL)
+        bc.postMessage({ type: 'please-close-db', dbName: DB_NAME })
+        bc.close()
+      }
+    } catch {
+      
+    }
+
+    
+    
+    try {
+      const fresh = `${DB_NAME}:fresh:${new Date().toISOString().replace(/[-:.TZ]/g, '')}`
+      localStorage.setItem(IDB_NAME_OVERRIDE_KEY, fresh)
+    } catch {
+      
+    }
+
+    
+    const deletePromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.deleteDatabase(DB_NAME)
+        req.onsuccess = () => resolve(true)
+        req.onerror = () => resolve(true)
+        req.onblocked = () => resolve(true)
+      } catch {
+        resolve(true)
+      }
     })
 
+    
+    const deleteExtras = (async () => {
+      try {
+        const list = await indexedDB.databases?.()
+        if (!Array.isArray(list)) return
+        for (const d of list) {
+          const n = d?.name
+          if (!n || typeof n !== 'string') continue
+          if (!n.startsWith(DB_NAME)) continue
+          if (n === DB_NAME) continue
+          try {
+            const req = indexedDB.deleteDatabase(n)
+            req.onsuccess = () => {}
+            req.onerror = () => {}
+            req.onblocked = () => {}
+          } catch {
+            
+          }
+        }
+      } catch {
+        
+      }
+    })()
+
+    await Promise.race([
+      deletePromise,
+      deleteExtras,
+      new Promise(resolve => setTimeout(resolve, 900))
+    ])
+
     if (typeof location !== 'undefined') location.reload()
+    busy.value = false
   }
 
   async function setActiveRequirementLibrary(libraryId) {
@@ -501,6 +671,7 @@ export const useAppStore = defineStore('app', () => {
     ropa.name = 'New processing activity'
 
     const chain = makeDefaultOperationChain()
+    chain.ropa_id = ropa.ropa_id
     chain.name = 'Operations (draft)'
     chain.description = `Draft operations chain for ${ropa.name}.`
     const chainVersion = makeOperationChainVersion(chain.operation_chain_id, { baseVersionNumber: 0 })
@@ -545,6 +716,7 @@ export const useAppStore = defineStore('app', () => {
     if (existing.length > 0) return existing[0]
 
     const chain = makeDefaultOperationChain()
+    chain.ropa_id = ropaId
     chain.name = ropa.name ? `Operations map for ${ropa.name}` : 'Operations map'
     chain.description = 'Operation flow object created automatically for this RoPA.'
     const version = makeOperationChainVersion(chain.operation_chain_id, { baseVersionNumber: 0 })
@@ -808,7 +980,10 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function createOperationStep() {
+    
+    if (!activeRopaId.value) return null
     const step = makeDefaultOperationStep()
+    step.ropa_id = activeRopaId.value
     step.title = 'New operation step'
     const version = makeOperationStepVersion(step.operation_step_id, { baseVersionNumber: 0 })
     step.current_version_id = version.version_id
@@ -965,7 +1140,10 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function createOperationChain() {
+    
+    if (!activeRopaId.value) return null
     const chain = makeDefaultOperationChain()
+    chain.ropa_id = activeRopaId.value
     chain.name = 'New operation chain'
     const version = makeOperationChainVersion(chain.operation_chain_id, { baseVersionNumber: 0 })
     chain.current_version_id = version.version_id
@@ -1229,6 +1407,7 @@ export const useAppStore = defineStore('app', () => {
       await putManySafe('breach_incidents', obj?.breach_incidents || [])
 
       await loadAll()
+      await backfillOperationsOwnership()
       await ensureSeedData()
       await appendAudit({ action_type: 'import', object_type: 'workspace', object_id: 'workspace', change_summary: 'Workspace replaced via import' })
       return true

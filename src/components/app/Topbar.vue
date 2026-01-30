@@ -45,7 +45,6 @@ async function handleFileSelect(event) {
 }
 
 async function doReset() {
-  if (!confirm('Reset and delete all local workspace data?')) return
   await store.hardResetWorkspace()
 }
 </script>

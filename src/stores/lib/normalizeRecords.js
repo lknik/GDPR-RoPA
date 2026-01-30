@@ -2,6 +2,7 @@
 export function normalizeOpObject(obj) {
   if (!obj || typeof obj !== 'object') return obj
   if (!('active_version_id' in obj)) obj.active_version_id = null
+  if (!('ropa_id' in obj)) obj.ropa_id = null
   return obj
 }
 

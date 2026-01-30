@@ -1,5 +1,5 @@
 
-
+// Design-time source: `supported/gdpr/` (copied once; no runtime parsing).
 
 export const SUPPORTED_GDPR_LIBRARY_VERSION = 'supported-gdpr-v0-subset@2026-01-28'
 

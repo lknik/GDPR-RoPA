@@ -19,7 +19,7 @@ export const REQUIREMENT_CATEGORIES = [
   { id: 'supervisory_authority', label: 'Supervisory Authority' }
 ]
 
-
+// Mapping consistent with `REQUIREMENTS-CATEGORIZATION.md`.
 export const ARTICLE_TO_CATEGORIES = {
   5: [
     'purpose_limitation',

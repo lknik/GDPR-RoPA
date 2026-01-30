@@ -153,10 +153,27 @@ function toggleDpiaRef(id) {
   updateRopa({ governance: { ...ropa.value.governance, dpia_refs: next } }, 'Updated DPIA refs')
 }
 
-function toggleChain(chainId) {
+async function toggleChain(chainId) {
   if (!ropa.value) return
+  errorBanner.value = null
+
+  const chain = store.chainById[chainId]
+  if (!chain) return
+
+  
+  if (chain.ropa_id && chain.ropa_id !== ropa.value.ropa_id) {
+    errorBanner.value = `Blocked: this flow belongs to another processing activity (${chain.ropa_id}).`
+    return
+  }
+
   const current = Array.isArray(ropa.value.linked_operation_chain_refs) ? ropa.value.linked_operation_chain_refs : []
-  const next = current.includes(chainId) ? current.filter(x => x !== chainId) : [...current, chainId]
+  const isLinked = current.includes(chainId)
+
+  if (!isLinked && !chain.ropa_id) {
+    await store.updateOperationChain(chainId, { ropa_id: ropa.value.ropa_id }, { summary: 'Assigned flow owner RoPA' })
+  }
+
+  const next = isLinked ? current.filter(x => x !== chainId) : [...current, chainId]
   updateRopa({ linked_operation_chain_refs: next }, 'Updated linked operation chains')
 }
 
@@ -217,6 +234,16 @@ const activeChainStates = computed(() => {
     })
   }
   return list
+})
+
+const availableChains = computed(() => {
+  if (!ropa.value) return []
+  const linked = new Set(Array.isArray(ropa.value.linked_operation_chain_refs) ? ropa.value.linked_operation_chain_refs : [])
+  return store.operationChains.filter(c => {
+    if (!c) return false
+    if (linked.has(c.operation_chain_id)) return true
+    return !c.ropa_id || c.ropa_id === ropa.value.ropa_id
+  })
 })
 
 function openRisks() {
@@ -697,7 +724,7 @@ function addOperation() {
           <label class="c-label">Linked operation chains</label>
           <div class="c-row" style="gap: 8px">
             <button
-              v-for="c in store.operationChains"
+              v-for="c in availableChains"
               :key="c.operation_chain_id"
               class="c-btn c-btn-secondary"
               :style="ropa.linked_operation_chain_refs.includes(c.operation_chain_id) ? 'border-color: rgb(var(--primary) / 1)' : ''"

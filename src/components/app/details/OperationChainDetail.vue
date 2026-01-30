@@ -11,7 +11,16 @@ const activateOnApprove = ref(true)
 const selectedChainId = computed(() => store.ui.selected.operation_chain_id)
 const chain = computed(() => (selectedChainId.value ? store.chainById[selectedChainId.value] : null))
 
+const chainsForActiveRopa = computed(() => {
+  if (!store.activeRopaId) return []
+  return store.operationChains.filter(c => c.ropa_id === store.activeRopaId)
+})
+
 async function createNewFlow() {
+  if (!store.activeRopaId) {
+    banner.value = 'Select an active processing activity (RoPA) to create a flow.'
+    return
+  }
   const c = await store.createOperationChain()
   store.setActiveArea('operations')
   store.ui.activeOperations = 'chains'
@@ -19,10 +28,18 @@ async function createNewFlow() {
 }
 
 watch(
-  () => store.operationChains.length,
+  () => [store.activeRopaId, chainsForActiveRopa.value.length],
   () => {
-    if (!store.ui.selected.operation_chain_id && store.operationChains.length > 0) {
-      store.select('operation_chain_id', store.operationChains[0].operation_chain_id)
+    if (!store.activeRopaId) return
+    const selected = store.ui.selected.operation_chain_id
+    if (selected) {
+      const c = store.chainById[selected]
+      if (c && c.ropa_id && c.ropa_id !== store.activeRopaId) {
+        store.select('operation_chain_id', null)
+      }
+    }
+    if (!store.ui.selected.operation_chain_id && chainsForActiveRopa.value.length > 0) {
+      store.select('operation_chain_id', chainsForActiveRopa.value[0].operation_chain_id)
     }
   },
   { immediate: true }
@@ -182,10 +199,33 @@ const impactedRopas = computed(() => {
   return store.ropaEntries.filter(r => (r.linked_operation_chain_refs || []).includes(id))
 })
 
+async function assignChainToActiveRopa() {
+  if (!chain.value) return
+  const ropaId = store.activeRopaId
+  if (!ropaId) return
+  if (chain.value.ropa_id && chain.value.ropa_id !== ropaId) {
+    banner.value = `Blocked: flow belongs to another processing activity (${chain.value.ropa_id}).`
+    return
+  }
+  await store.updateOperationChain(chain.value.operation_chain_id, { ropa_id: ropaId }, { summary: 'Assigned flow owner RoPA' })
+  banner.value = 'Flow assigned to active processing activity.'
+}
+
 async function linkToActiveRopa() {
   if (!chain.value) return
   const ropaId = store.activeRopaId
   if (!ropaId) return
+
+  
+  if (chain.value.ropa_id && chain.value.ropa_id !== ropaId) {
+    banner.value = `This flow belongs to another processing activity (${chain.value.ropa_id}).`
+    return
+  }
+
+  if (!chain.value.ropa_id) {
+    await store.updateOperationChain(chain.value.operation_chain_id, { ropa_id: ropaId }, { summary: 'Assigned flow owner RoPA' })
+  }
+
   const ropa = store.ropaById[ropaId]
   const current = Array.isArray(ropa?.linked_operation_chain_refs) ? ropa.linked_operation_chain_refs : []
   if (current.includes(chain.value.operation_chain_id)) return
@@ -254,6 +294,19 @@ async function hardDeleteDraft() {
       <div class="c-row" style="margin-top: 12px">
         <span class="c-badge">active: <code>{{ chain.active_version_id || 'none' }}</code></span>
         <span class="c-badge">current: <code>{{ chain.current_version_id || 'none' }}</code></span>
+      </div>
+    </div>
+
+    <div v-if="!chain.ropa_id" class="c-card" style="border-color: rgb(var(--warn) / 1)">
+      <div class="c-card-head">
+        <h3 class="c-card-title">Ownership</h3>
+        <span class="c-kicker">required</span>
+      </div>
+      <div class="c-empty" style="text-align: left">
+        This flow is unassigned. Assign it to the active processing activity so it is not orphaned.
+      </div>
+      <div class="c-row" style="margin-top: 12px">
+        <button class="c-btn c-btn-primary" :disabled="!store.activeRopaId" @click="assignChainToActiveRopa">Assign to active processing activity</button>
       </div>
     </div>
 

@@ -90,7 +90,10 @@ const ropaList = computed(() => {
 
 const stepList = computed(() => {
   const q = query.value.trim().toLowerCase()
+  const ropaId = store.activeRopaId
   return store.operationSteps.filter(s => {
+    if (!ropaId) return false
+    if (s.ropa_id && s.ropa_id !== ropaId) return false
     if (!q) return true
     return (s.title || '').toLowerCase().includes(q) || (s.operation_step_id || '').toLowerCase().includes(q)
   })
@@ -98,7 +101,10 @@ const stepList = computed(() => {
 
 const chainList = computed(() => {
   const q = query.value.trim().toLowerCase()
+  const ropaId = store.activeRopaId
   return store.operationChains.filter(c => {
+    if (!ropaId) return false
+    if (c.ropa_id && c.ropa_id !== ropaId) return false
     if (!q) return true
     return (c.name || '').toLowerCase().includes(q) || (c.operation_chain_id || '').toLowerCase().includes(q)
   })
@@ -170,7 +176,11 @@ function badgeForArea(id) {
 const newLabel = computed(() => {
   const a = store.ui.activeArea
   if (a === 'ropa') return 'New RoPA'
-  if (a === 'operations') return 'Add operation'
+  if (a === 'operations') {
+    if (store.ui.activeOperations === 'steps') return 'New step'
+    if (store.ui.activeOperations === 'chains') return 'New flow'
+    return 'Add operation'
+  }
   if (a === 'systems') return 'New system'
   if (a === 'catalogs') return 'New item'
   if (a === 'risks') return 'Add risk'
@@ -181,7 +191,24 @@ const newLabel = computed(() => {
 async function createNew() {
   const a = store.ui.activeArea
   if (a === 'ropa') return store.createRopa()
-  if (a === 'operations') return store.requestAddOperation({ connectFromSelected: false })
+  if (a === 'operations') {
+    if (!store.activeRopaId) return null
+    if (store.ui.activeOperations === 'steps') {
+      const s = await store.createOperationStep()
+      store.setActiveArea('operations')
+      store.ui.activeOperations = 'steps'
+      if (s) store.select('operation_step_id', s.operation_step_id)
+      return s
+    }
+    if (store.ui.activeOperations === 'chains') {
+      const c = await store.createOperationChain()
+      store.setActiveArea('operations')
+      store.ui.activeOperations = 'chains'
+      if (c) store.select('operation_chain_id', c.operation_chain_id)
+      return c
+    }
+    return store.requestAddOperation({ connectFromSelected: false })
+  }
   if (a === 'risks') {
     store.setActiveArea('risks')
     return null
@@ -205,6 +232,22 @@ function openOperationsMap() {
   store.setActiveArea('operations')
   store.ui.activeOperations = 'map'
 }
+
+function openOperationsSteps() {
+  store.setActiveArea('operations')
+  store.ui.activeOperations = 'steps'
+}
+
+function openOperationsFlows() {
+  store.setActiveArea('operations')
+  store.ui.activeOperations = 'chains'
+}
+
+const newDisabled = computed(() => {
+  const a = store.ui.activeArea
+  if ((a === 'operations' || a === 'risks' || a === 'breach') && !store.activeRopaId) return true
+  return false
+})
 
 function setActiveRopa(id) {
   store.select('ropa_id', id)
@@ -312,7 +355,7 @@ function selectItem(kind, id) {
       <div class="c-card">
         <div class="c-card-head">
           <h3 class="c-card-title">Browse</h3>
-          <button class="c-btn c-btn-primary" @click="createNew">{{ newLabel }}</button>
+          <button class="c-btn c-btn-primary" :disabled="newDisabled" @click="createNew">{{ newLabel }}</button>
         </div>
 
         <div class="c-field">
@@ -321,7 +364,7 @@ function selectItem(kind, id) {
         </div>
 
         <div v-if="store.ui.activeArea === 'ropa'" class="c-row">
-          <div class="c-field" style="flex: 1">
+          <div class="c-field c-flex-1">
             <label class="c-label">Status</label>
             <select v-model="statusFilter" class="c-select">
               <option value="all">All</option>
@@ -332,22 +375,42 @@ function selectItem(kind, id) {
               <option value="archived">Archived</option>
             </select>
           </div>
-          <div class="c-field" style="flex: 1">
+          <div class="c-field c-flex-1">
             <label class="c-label">Quick filters</label>
-            <label class="c-row" style="gap: 8px">
+            <label class="c-row c-gap-8">
               <input v-model="onlyDue" type="checkbox" />
               <span class="c-help">Due</span>
             </label>
-            <label class="c-row" style="gap: 8px">
+            <label class="c-row c-gap-8">
               <input v-model="onlyTransfers" type="checkbox" />
               <span class="c-help">Transfers</span>
             </label>
           </div>
         </div>
 
-        <div v-if="store.ui.activeArea === 'operations'" class="c-row">
-          <button class="c-btn c-btn-secondary" @click="openOperationsMap">Operations map</button>
-          <TooltipIcon text="Add operations for the selected RoPA. Operations are parallel by default. Add links only when you want to represent a data flow." />
+        <div v-if="store.ui.activeArea === 'operations'" class="c-row c-gap-8">
+          <button
+            class="c-btn c-btn-secondary"
+            :class="{ 'c-btn-tab-active': store.ui.activeOperations === 'map' }"
+            @click="openOperationsMap"
+          >
+            Map
+          </button>
+          <button
+            class="c-btn c-btn-secondary"
+            :class="{ 'c-btn-tab-active': store.ui.activeOperations === 'steps' }"
+            @click="openOperationsSteps"
+          >
+            Steps
+          </button>
+          <button
+            class="c-btn c-btn-secondary"
+            :class="{ 'c-btn-tab-active': store.ui.activeOperations === 'chains' }"
+            @click="openOperationsFlows"
+          >
+            Flows
+          </button>
+          <TooltipIcon text="Map builds a RoPA-scoped operations map. Steps and flows are the underlying objects (single-owner per processing activity)." />
         </div>
 
         <div v-if="store.ui.activeArea === 'catalogs'" class="c-field">
@@ -367,7 +430,7 @@ function selectItem(kind, id) {
           </div>
         </div>
 
-        <div v-if="store.ui.activeArea === 'ropa'" style="margin-top: 10px">
+        <div v-if="store.ui.activeArea === 'ropa'" class="c-mt-10">
           <div v-if="ropaList.length === 0" class="c-empty">No RoPA entries</div>
           <table v-else class="c-table">
             <thead>
@@ -381,13 +444,13 @@ function selectItem(kind, id) {
               <tr
                 v-for="r in ropaList"
                 :key="r.ropa_id"
-                style="cursor: pointer"
+                class="c-cursor-pointer"
                 :class="{ 'c-table-row-selected': store.ui.selected.ropa_id === r.ropa_id }"
                 @click="selectItem('ropa_id', r.ropa_id)"
               >
                 <td>
-                  <div style="font-weight: 650">{{ r.name || 'Untitled' }}</div>
-                  <div class="c-kicker" style="margin-top: 2px">{{ r.ropa_id }}</div>
+                  <div class="c-font-semibold">{{ r.name || 'Untitled' }}</div>
+                  <div class="c-kicker c-mt-2">{{ r.ropa_id }}</div>
                 </td>
                 <td>
                   <span class="c-badge">{{ r.status }}</span>
@@ -403,11 +466,71 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'operations'" style="margin-top: 10px">
-          <div class="c-empty">Use the right pane to add and edit operations.</div>
+        <div v-else-if="store.ui.activeArea === 'operations'" class="c-mt-10">
+          <div v-if="!store.activeRopaId" class="c-empty">Select a processing activity in Context to browse operations.</div>
+
+          <div v-else-if="store.ui.activeOperations === 'steps'">
+            <div v-if="stepList.length === 0" class="c-empty">No steps for this processing activity.</div>
+            <table v-else class="c-table">
+              <thead>
+                <tr>
+                  <th>Step</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="s in stepList"
+                  :key="s.operation_step_id"
+                  class="c-cursor-pointer"
+                  :class="{ 'c-table-row-selected': store.ui.selected.operation_step_id === s.operation_step_id }"
+                  @click="selectItem('operation_step_id', s.operation_step_id)"
+                >
+                  <td>
+                    <div class="c-font-semibold">{{ s.title || 'Untitled step' }}</div>
+                    <div class="c-kicker c-mt-2">{{ s.operation_step_id }}</div>
+                  </td>
+                  <td>
+                    <span class="c-badge" :class="!s.ropa_id ? 'c-badge-warn' : ''">{{ !s.ropa_id ? 'unassigned' : s.status }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-else-if="store.ui.activeOperations === 'chains'">
+            <div v-if="chainList.length === 0" class="c-empty">No flows for this processing activity.</div>
+            <table v-else class="c-table">
+              <thead>
+                <tr>
+                  <th>Flow</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="c in chainList"
+                  :key="c.operation_chain_id"
+                  class="c-cursor-pointer"
+                  :class="{ 'c-table-row-selected': store.ui.selected.operation_chain_id === c.operation_chain_id }"
+                  @click="selectItem('operation_chain_id', c.operation_chain_id)"
+                >
+                  <td>
+                    <div class="c-font-semibold">{{ c.name || 'Untitled flow' }}</div>
+                    <div class="c-kicker c-mt-2">{{ c.operation_chain_id }}</div>
+                  </td>
+                  <td>
+                    <span class="c-badge" :class="!c.ropa_id ? 'c-badge-warn' : ''">{{ !c.ropa_id ? 'unassigned' : c.status }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div v-else class="c-empty">Use the main pane to edit the operations map.</div>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'systems'" style="margin-top: 10px">
+        <div v-else-if="store.ui.activeArea === 'systems'" class="c-mt-10">
           <div v-if="systemList.length === 0" class="c-empty">No systems/assets</div>
           <table v-else class="c-table">
             <thead>
@@ -420,12 +543,12 @@ function selectItem(kind, id) {
               <tr
                 v-for="s in systemList"
                 :key="s.system_asset_id"
-                style="cursor: pointer"
+                class="c-cursor-pointer"
                 @click="selectItem('system_asset_id', s.system_asset_id)"
               >
                 <td>
-                  <div style="font-weight: 650">{{ s.name || 'Untitled system' }}</div>
-                  <div class="c-kicker" style="margin-top: 2px">{{ s.system_asset_id }}</div>
+                  <div class="c-font-semibold">{{ s.name || 'Untitled system' }}</div>
+                  <div class="c-kicker c-mt-2">{{ s.system_asset_id }}</div>
                 </td>
                 <td><span class="c-badge">{{ s.asset_type }}</span></td>
               </tr>
@@ -433,7 +556,7 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'catalogs'" style="margin-top: 10px">
+        <div v-else-if="store.ui.activeArea === 'catalogs'" class="c-mt-10">
           <div v-if="catalogList.length === 0" class="c-empty">No catalog items</div>
           <table v-else class="c-table">
             <thead>
@@ -446,7 +569,7 @@ function selectItem(kind, id) {
               <tr
                 v-for="x in catalogList"
                 :key="x.party_id || x.transfer_id || x.retention_id || x.control_id || x.taxonomy_id || x.dpia_id"
-                style="cursor: pointer"
+                class="c-cursor-pointer"
                 @click="selectItem(
                   store.ui.activeCatalog === 'parties'
                     ? 'party_id'
@@ -463,7 +586,7 @@ function selectItem(kind, id) {
                 )"
               >
                 <td>
-                  <div style="font-weight: 650">{{ x.name || x.label || 'Untitled' }}</div>
+                  <div class="c-font-semibold">{{ x.name || x.label || 'Untitled' }}</div>
                 </td>
                 <td><span class="c-badge">{{ x.status || 'active' }}</span></td>
               </tr>
@@ -471,7 +594,7 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'review'" style="margin-top: 10px">
+        <div v-else-if="store.ui.activeArea === 'review'" class="c-mt-10">
           <div v-if="taskList.length === 0" class="c-empty">No open review tasks</div>
           <table v-else class="c-table">
             <thead>
@@ -481,10 +604,10 @@ function selectItem(kind, id) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="t in taskList" :key="t.task_id" style="cursor: pointer" @click="selectItem('review_task_id', t.task_id)">
+              <tr v-for="t in taskList" :key="t.task_id" class="c-cursor-pointer" @click="selectItem('review_task_id', t.task_id)">
                 <td>
-                  <div style="font-weight: 650">{{ t.summary || 'Review task' }}</div>
-                  <div class="c-kicker" style="margin-top: 2px">{{ t.task_id }}</div>
+                  <div class="c-font-semibold">{{ t.summary || 'Review task' }}</div>
+                  <div class="c-kicker c-mt-2">{{ t.task_id }}</div>
                 </td>
                 <td><span class="c-badge">{{ t.task_type }}</span></td>
               </tr>
@@ -492,7 +615,7 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'risks'" style="margin-top: 10px">
+        <div v-else-if="store.ui.activeArea === 'risks'" class="c-mt-10">
           <div v-if="!store.activeRopaId" class="c-empty">Select a RoPA to view risks.</div>
           <div v-else-if="riskList.length === 0" class="c-empty">No risks for this RoPA.</div>
           <table v-else class="c-table">
@@ -503,10 +626,10 @@ function selectItem(kind, id) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="r in riskList" :key="r.risk_id" style="cursor: pointer" @click="store.setActiveArea('risks')">
+              <tr v-for="r in riskList" :key="r.risk_id" class="c-cursor-pointer" @click="store.setActiveArea('risks')">
                 <td>
-                  <div style="font-weight: 650">{{ r.title }}</div>
-                  <div class="c-kicker" style="margin-top: 2px">{{ r.risk_id }}</div>
+                  <div class="c-font-semibold">{{ r.title }}</div>
+                  <div class="c-kicker c-mt-2">{{ r.risk_id }}</div>
                 </td>
                 <td><span class="c-badge">{{ r.impact }} / {{ r.likelihood }}</span></td>
               </tr>
@@ -514,7 +637,7 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else-if="store.ui.activeArea === 'breach'" style="margin-top: 10px">
+        <div v-else-if="store.ui.activeArea === 'breach'" class="c-mt-10">
           <div v-if="!store.activeRopaId" class="c-empty">Select a RoPA to view incidents.</div>
           <div v-else-if="incidentList.length === 0" class="c-empty">No incidents for this RoPA.</div>
           <table v-else class="c-table">
@@ -525,10 +648,10 @@ function selectItem(kind, id) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="i in incidentList" :key="i.incident_id" style="cursor: pointer" @click="store.setActiveArea('breach')">
+              <tr v-for="i in incidentList" :key="i.incident_id" class="c-cursor-pointer" @click="store.setActiveArea('breach')">
                 <td>
-                  <div style="font-weight: 650">{{ i.title }}</div>
-                  <div class="c-kicker" style="margin-top: 2px">{{ i.incident_id }}</div>
+                  <div class="c-font-semibold">{{ i.title }}</div>
+                  <div class="c-kicker c-mt-2">{{ i.incident_id }}</div>
                 </td>
                 <td><span class="c-badge">{{ i.severity }}</span></td>
               </tr>
@@ -536,7 +659,7 @@ function selectItem(kind, id) {
           </table>
         </div>
 
-        <div v-else class="c-empty" style="margin-top: 10px">
+        <div v-else class="c-empty c-mt-10">
           Use the main pane for this area.
         </div>
       </div>

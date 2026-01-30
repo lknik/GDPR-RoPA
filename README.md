@@ -1,7 +1,6 @@
 # Copperleaf Audit Desk
 
-GDPR compliance tool for Record of Processing Activities (RoPA) management and requirement alignment. This is the demo.
-Automation not included in this release.
+Single-user GDPR compliance tool for Record of Processing Activities (RoPA) management and requirement alignment.
 
 ## Features
 
@@ -37,8 +36,6 @@ src/
 │   ├── domain/     # Entity definitions
 │   └── ropa/       # Gap analysis engine
 └── stores/         # Pinia state management
-
-supported/          # GDPR requirement library (demo subset)
 ```
 
 ## Limitations
@@ -48,11 +45,21 @@ This static version does not include:
 - Automation workflows
 - Backend integrations
 - Multi-user support
-- etc.
 
 For the full version or custom deployments, contact: me@lukaszolejnik.com
 
+## Browser Support
+
+- Chrome 90+
+- Firefox 90+
+- Safari 14+
+- Edge 90+
 
 ## License
 
 Proprietary. All rights reserved.
+
+## Contact
+
+Lukasz Olejnik
+me@lukaszolejnik.com

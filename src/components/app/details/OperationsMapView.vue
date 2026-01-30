@@ -20,6 +20,8 @@ const flowEdit = reactive({
 
 const selectedOperationId = ref(null)
 
+const addExistingByLane = reactive({})
+
 function asArray(v) {
   return Array.isArray(v) ? v : []
 }
@@ -118,6 +120,10 @@ function laneById(id) {
   return asArray(flowEdit.payload?.lanes).find(l => l.lane_id === id) || null
 }
 
+function isInMap(opId) {
+  return allOperationIds(flowEdit.payload).includes(opId)
+}
+
 const lanes = computed(() => {
   return asArray(flowEdit.payload?.lanes)
 })
@@ -144,6 +150,45 @@ function addExistingOperationToLane(opId, laneId) {
   if (lane.operations.includes(opId)) return
   lane.operations = [...lane.operations, opId]
   selectedOperationId.value = opId
+}
+
+const ownedOperationSteps = computed(() => {
+  if (!store.activeRopaId) return []
+  return store.operationSteps.filter(s => !s.ropa_id || s.ropa_id === store.activeRopaId)
+})
+
+const availableExistingOperations = computed(() => {
+  const inMap = new Set(operationsInMap.value)
+  return ownedOperationSteps.value.filter(s => !inMap.has(s.operation_step_id))
+})
+
+async function addExistingFromLanePicker(laneId) {
+  if (!canEditFlow.value) return
+  const opId = addExistingByLane[laneId]
+  if (!opId) return
+  const step = store.stepById[opId]
+  if (step && !step.ropa_id && store.activeRopaId) {
+    
+    await store.updateOperationStep(opId, { ropa_id: store.activeRopaId }, { summary: 'Assigned operation owner RoPA' })
+  }
+  addExistingOperationToLane(opId, laneId)
+  addExistingByLane[laneId] = null
+}
+
+function removeOperationFromMap(opId) {
+  if (!flowEdit.payload) return
+  for (const lane of asArray(flowEdit.payload.lanes)) {
+    const ops = asArray(lane?.operations)
+    if (ops.includes(opId)) lane.operations = ops.filter(x => x !== opId)
+  }
+
+  normalizeConnections()
+  flowEdit.payload.connections = asArray(flowEdit.payload.connections).filter(c => c?.from !== opId && c?.to !== opId)
+
+  if (selectedOperationId.value === opId) {
+    const ids = allOperationIds(flowEdit.payload)
+    selectedOperationId.value = ids.length > 0 ? ids[0] : null
+  }
 }
 
 async function addOperation({ linkFromSelected = false } = {}) {
@@ -368,11 +413,25 @@ async function addAnother({ connect = false } = {}) {
             <span class="c-badge">{{ lane.operations.length }}</span>
           </div>
 
+          <div class="c-row" style="gap: 8px; margin-bottom: 10px">
+            <select class="c-select" v-model="addExistingByLane[lane.lane_id]" :disabled="!canEditFlow || availableExistingOperations.length === 0">
+              <option :value="null">Add existing operation...</option>
+              <option v-for="s in availableExistingOperations" :key="s.operation_step_id" :value="s.operation_step_id">
+                {{ s.title || s.operation_step_id }}{{ !s.ropa_id ? ' (unassigned)' : '' }}
+              </option>
+            </select>
+            <button class="c-btn c-btn-secondary" :disabled="!canEditFlow || !addExistingByLane[lane.lane_id]" @click="addExistingFromLanePicker(lane.lane_id)">
+              Add
+            </button>
+            <TooltipIcon text="Adds an already-created operation (step) owned by this processing activity to the map." />
+          </div>
+
           <div v-if="lane.operations.length === 0" class="c-empty">No operations in this lane.</div>
           <table v-else class="c-table">
             <thead>
               <tr>
                 <th>Operation</th>
+                <th></th>
                 <th></th>
               </tr>
             </thead>
@@ -384,6 +443,9 @@ async function addAnother({ connect = false } = {}) {
                 </td>
                 <td>
                   <span class="c-badge" :class="selectedOperationId === opId ? 'c-badge-ok' : ''">{{ selectedOperationId === opId ? 'selected' : '' }}</span>
+                </td>
+                <td style="text-align: right">
+                  <button class="c-btn c-btn-quiet" :disabled="!canEditFlow" @click.stop="removeOperationFromMap(opId)">Remove</button>
                 </td>
               </tr>
             </tbody>

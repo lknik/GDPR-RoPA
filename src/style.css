@@ -5,7 +5,7 @@
   --panel: 245 245 242;
   --panel-2: 235 235 230;
   --ink: 30 30 27;
-  --muted: 100 100 97;
+  --muted: 87 83 78;  /* Darkened from 100 100 97 for better contrast (4.5:1) */
   --border: 200 200 195;
 
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.06);
@@ -24,8 +24,12 @@
 
   --ok: 5 150 105;
   --warn: 217 119 6;
-  --blocked: 100 100 97;
+  --blocked: 87 83 78;  /* Same as --muted, darkened for contrast */
   --info: 132 204 22;
+
+  /* Font family variables for components */
+  --font-serif: 'Fraunces', serif;
+  --font-sans: 'IBM Plex Sans', sans-serif;
 }
 
 * {
@@ -749,4 +753,39 @@ pre code {
   .c-catalog-tab-label {
     display: inline;
   }
+}
+
+/* Utility classes to reduce inline styles */
+.c-cursor-pointer {
+  cursor: pointer;
+}
+
+.c-font-semibold {
+  font-weight: 650;
+}
+
+.c-mt-2 {
+  margin-top: 2px;
+}
+
+.c-mt-10 {
+  margin-top: 10px;
+}
+
+.c-mt-12 {
+  margin-top: 12px;
+}
+
+.c-gap-8 {
+  gap: 8px;
+}
+
+.c-flex-1 {
+  flex: 1;
+}
+
+/* Active tab indicator for operation type buttons */
+.c-btn-tab-active {
+  border-color: rgb(var(--primary) / 1);
+  background-color: rgb(var(--primary) / 0.05);
 }

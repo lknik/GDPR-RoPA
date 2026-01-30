@@ -62,6 +62,7 @@ export function migrateFromV0Snapshot(persisted) {
     
     const chain = makeDefaultOperationChain()
     chain.operation_chain_id = stableIdFrom('chain', ropa.ropa_id)
+    chain.ropa_id = ropa.ropa_id
     chain.name = ropa.name ? `Operations for ${ropa.name}` : 'Operations (draft)'
     chain.description = 'Draft operations chain created during v0 migration.'
 

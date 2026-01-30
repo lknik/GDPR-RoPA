@@ -88,6 +88,7 @@ export function makeDefaultOperationStep() {
   const createdAt = nowIso()
   return {
     operation_step_id: makeId('step'),
+    ropa_id: null,
     title: '',
     status: 'active',
     current_version_id: null,
@@ -135,6 +136,7 @@ export function makeDefaultOperationChain() {
   const createdAt = nowIso()
   return {
     operation_chain_id: makeId('chain'),
+    ropa_id: null,
     name: '',
     description: '',
     status: 'active',

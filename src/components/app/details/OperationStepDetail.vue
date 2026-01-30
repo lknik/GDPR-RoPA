@@ -16,7 +16,16 @@ function backToFlows() {
 const selectedStepId = computed(() => store.ui.selected.operation_step_id)
 const step = computed(() => (selectedStepId.value ? store.stepById[selectedStepId.value] : null))
 
+const stepsForActiveRopa = computed(() => {
+  if (!store.activeRopaId) return []
+  return store.operationSteps.filter(s => s.ropa_id === store.activeRopaId)
+})
+
 async function createNewStep() {
+  if (!store.activeRopaId) {
+    banner.value = 'Select an active processing activity (RoPA) to create a step.'
+    return
+  }
   const s = await store.createOperationStep()
   store.setActiveArea('operations')
   store.ui.activeOperations = 'steps'
@@ -24,10 +33,18 @@ async function createNewStep() {
 }
 
 watch(
-  () => store.operationSteps.length,
+  () => [store.activeRopaId, stepsForActiveRopa.value.length],
   () => {
-    if (!store.ui.selected.operation_step_id && store.operationSteps.length > 0) {
-      store.select('operation_step_id', store.operationSteps[0].operation_step_id)
+    if (!store.activeRopaId) return
+    const selected = store.ui.selected.operation_step_id
+    if (selected) {
+      const s = store.stepById[selected]
+      if (s && s.ropa_id && s.ropa_id !== store.activeRopaId) {
+        store.select('operation_step_id', null)
+      }
+    }
+    if (!store.ui.selected.operation_step_id && stepsForActiveRopa.value.length > 0) {
+      store.select('operation_step_id', stepsForActiveRopa.value[0].operation_step_id)
     }
   },
   { immediate: true }
@@ -191,6 +208,18 @@ const impactedRopas = computed(() => {
   }
   return out
 })
+
+async function assignStepToActiveRopa() {
+  if (!step.value) return
+  const ropaId = store.activeRopaId
+  if (!ropaId) return
+  if (step.value.ropa_id && step.value.ropa_id !== ropaId) {
+    banner.value = `Blocked: step belongs to another processing activity (${step.value.ropa_id}).`
+    return
+  }
+  await store.updateOperationStep(step.value.operation_step_id, { ropa_id: ropaId }, { summary: 'Assigned step owner RoPA' })
+  banner.value = 'Step assigned to active processing activity.'
+}
 </script>
 
 <template>
@@ -235,6 +264,19 @@ const impactedRopas = computed(() => {
       <div class="c-row" style="margin-top: 12px">
         <span class="c-badge">active: <code>{{ step.active_version_id || 'none' }}</code></span>
         <span class="c-badge">current: <code>{{ step.current_version_id || 'none' }}</code></span>
+      </div>
+    </div>
+
+    <div v-if="!step.ropa_id" class="c-card" style="border-color: rgb(var(--warn) / 1)">
+      <div class="c-card-head">
+        <h3 class="c-card-title">Ownership</h3>
+        <span class="c-kicker">required</span>
+      </div>
+      <div class="c-empty" style="text-align: left">
+        This step is unassigned. Assign it to the active processing activity so it is not orphaned.
+      </div>
+      <div class="c-row" style="margin-top: 12px">
+        <button class="c-btn c-btn-primary" :disabled="!store.activeRopaId" @click="assignStepToActiveRopa">Assign to active processing activity</button>
       </div>
     </div>
 

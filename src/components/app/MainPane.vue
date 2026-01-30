@@ -53,9 +53,14 @@ const component = computed(() => {
   const a = store.ui.activeArea
   if (a === 'ropa') return RopaDetail
   if (a === 'operations') {
+    
+    
+    
+    
+    // Keep backward-compat aliases ('operations', 'flows') if present in old state.
     if (store.ui.activeOperations === 'map') return OperationsMapView
-    if (store.ui.activeOperations === 'operations') return OperationStepDetail
-    if (store.ui.activeOperations === 'flows') return OperationChainDetail
+    if (store.ui.activeOperations === 'steps' || store.ui.activeOperations === 'operations') return OperationStepDetail
+    if (store.ui.activeOperations === 'chains' || store.ui.activeOperations === 'flows') return OperationChainDetail
     return OperationsMapView
   }
   if (a === 'systems') return SystemDetail

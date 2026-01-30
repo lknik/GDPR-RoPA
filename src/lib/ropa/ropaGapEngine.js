@@ -49,7 +49,7 @@ function checkStatusAndText(section, textKey, fieldPrefix) {
 }
 
 function checkOptionalContactSection(section, fieldPrefix) {
-
+  // For "where applicable" roles: force an explicit choice between none/some/unknown.
   
   const missing = []
   const status = normalizeSectionStatus(section?.status)

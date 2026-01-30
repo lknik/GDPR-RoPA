@@ -3,8 +3,10 @@ import { computed, ref } from 'vue'
 import { useAppStore } from '../../../stores/appStore'
 import RiskMatrix from '../../charts/RiskMatrix.vue'
 import { computeRiskScore, scoreBand } from '../../../lib/risk/riskScoring'
+import { useToastStore } from '../../../stores/toastStore'
 
 const store = useAppStore()
+const toast = useToastStore()
 
 const newRisk = ref({
   title: '',
@@ -14,6 +16,9 @@ const newRisk = ref({
   link_type: 'none',
   link_id: null
 })
+
+const editingRiskId = ref(null)
+const editRisk = ref(null)
 
 const activeRopa = computed(() => (store.activeRopaId ? store.ropaById[store.activeRopaId] : null))
 
@@ -48,6 +53,13 @@ const requirementOptions = computed(() => {
     .map(r => ({ id: r.id, label: r.id }))
 })
 
+const operationOptions = computed(() => {
+  if (!store.activeRopaId) return []
+  return store.operationSteps
+    .filter(s => s.ropa_id === store.activeRopaId)
+    .map(s => ({ id: s.operation_step_id, label: s.title ? `Op: ${s.title}` : `Op: ${s.operation_step_id}` }))
+})
+
 function canAdd() {
   return newRisk.value.title.trim().length > 0
 }
@@ -62,9 +74,53 @@ async function remove(riskId) {
   await store.removeRisk(riskId)
 }
 
+function startEdit(r) {
+  editingRiskId.value = r.risk_id
+  editRisk.value = {
+    title: r.title || '',
+    impact: r.impact || 'medium',
+    likelihood: r.likelihood || 'medium',
+    treatment: r.treatment || '',
+    link_type: r.link_type || 'none',
+    link_id: r.link_id || null
+  }
+}
+
+function cancelEdit() {
+  editingRiskId.value = null
+  editRisk.value = null
+}
+
+async function saveEdit() {
+  if (!editingRiskId.value || !editRisk.value) return
+  const patch = {
+    title: String(editRisk.value.title || '').trim(),
+    impact: editRisk.value.impact || 'medium',
+    likelihood: editRisk.value.likelihood || 'medium',
+    treatment: String(editRisk.value.treatment || '').trim(),
+    link_type: editRisk.value.link_type || 'none',
+    link_id: editRisk.value.link_type === 'none' ? null : (editRisk.value.link_id || null)
+  }
+  const ok = await store.updateRisk(editingRiskId.value, patch, { summary: 'Updated risk' })
+  if (!ok) toast.error('Could not update risk')
+  else toast.success('Risk updated')
+  cancelEdit()
+}
+
+function openOperation(stepId) {
+  if (!stepId) return
+  store.setActiveArea('operations')
+  store.ui.activeOperations = 'steps'
+  store.select('operation_step_id', stepId)
+}
+
 function formatLink(r) {
   if (r.link_type === 'incident' && r.link_id) return `incident:${r.link_id}`
   if (r.link_type === 'requirement' && r.link_id) return `req:${r.link_id}`
+  if (r.link_type === 'operation_step' && r.link_id) {
+    const step = store.stepById[r.link_id]
+    return step?.title ? `op:${step.title}` : `op:${r.link_id}`
+  }
   return 'none'
 }
 </script>
@@ -138,25 +194,28 @@ function formatLink(r) {
         <textarea v-model="newRisk.treatment" class="c-textarea" rows="3" placeholder="Mitigation or treatment"></textarea>
       </div>
 
-      <div class="c-grid-2">
-        <div class="c-field">
-          <label class="c-label">Link type</label>
-          <select v-model="newRisk.link_type" class="c-select">
-            <option value="none">None</option>
-            <option value="incident">Incident</option>
-            <option value="requirement">Requirement ID</option>
-          </select>
+        <div class="c-grid-2">
+          <div class="c-field">
+            <label class="c-label">Link type</label>
+            <select v-model="newRisk.link_type" class="c-select">
+              <option value="none">None</option>
+              <option value="incident">Incident</option>
+              <option value="requirement">Requirement ID</option>
+              <option value="operation_step">Operation</option>
+            </select>
+          </div>
+          <div class="c-field">
+            <label class="c-label">Link target</label>
+            <select v-model="newRisk.link_id" class="c-select" :disabled="newRisk.link_type === 'none'">
+              <option :value="null">Select...</option>
+              <option v-if="newRisk.link_type === 'incident'" v-for="opt in incidentOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              <option v-if="newRisk.link_type === 'requirement'" v-for="opt in requirementOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+              <option v-if="newRisk.link_type === 'operation_step'" v-for="opt in operationOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+            </select>
+            <p v-if="newRisk.link_type === 'requirement' && requirementOptions.length === 0" class="c-help">Import a requirement library and set it active to link requirements.</p>
+            <p v-if="newRisk.link_type === 'operation_step' && operationOptions.length === 0" class="c-help">Create operations for this processing activity to link risks.</p>
+          </div>
         </div>
-        <div class="c-field">
-          <label class="c-label">Link target</label>
-          <select v-model="newRisk.link_id" class="c-select" :disabled="newRisk.link_type === 'none'">
-            <option :value="null">Select...</option>
-            <option v-if="newRisk.link_type === 'incident'" v-for="opt in incidentOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
-            <option v-if="newRisk.link_type === 'requirement'" v-for="opt in requirementOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
-          </select>
-          <p v-if="newRisk.link_type === 'requirement' && requirementOptions.length === 0" class="c-help">Import a requirement library and set it active to link requirements.</p>
-        </div>
-      </div>
 
       <div class="c-row" style="margin-top: 12px">
         <button class="c-btn c-btn-primary" :disabled="!canAdd()" @click="add">Add risk</button>
@@ -181,7 +240,8 @@ function formatLink(r) {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in scoredRisks" :key="r.risk_id">
+          <template v-for="r in scoredRisks" :key="r.risk_id">
+            <tr>
             <td>
               <div style="font-weight: 650">{{ r.title }}</div>
               <div v-if="r.treatment" class="c-help" style="margin-top: 2px">{{ r.treatment }}</div>
@@ -190,8 +250,81 @@ function formatLink(r) {
               <span class="c-badge" :class="r.band === 'high' ? 'c-badge-warn' : r.band === 'low' ? 'c-badge-ok' : ''">{{ r.score }}</span>
             </td>
             <td><code>{{ formatLink(r) }}</code></td>
-            <td style="text-align: right"><button class="c-btn c-btn-quiet" @click="remove(r.risk_id)">Remove</button></td>
-          </tr>
+            <td style="text-align: right">
+              <div class="c-row" style="justify-content: flex-end; gap: 8px">
+                <button class="c-btn c-btn-quiet" @click="startEdit(r)">Edit</button>
+                <button v-if="r.link_type === 'operation_step' && r.link_id" class="c-btn c-btn-quiet" @click="openOperation(r.link_id)">Open op</button>
+                <button class="c-btn c-btn-quiet" @click="remove(r.risk_id)">Remove</button>
+              </div>
+            </td>
+            </tr>
+
+            <tr v-if="editingRiskId === r.risk_id && editRisk">
+              <td colspan="4">
+                <div class="c-card" style="background-color: rgb(var(--bg) / 0.6)">
+                  <div class="c-card-head">
+                    <h4 class="c-card-title">Edit risk</h4>
+                    <span class="c-kicker">{{ r.risk_id }}</span>
+                  </div>
+
+                  <div class="c-field">
+                    <label class="c-label">Title</label>
+                    <input v-model="editRisk.title" class="c-input" type="text" />
+                  </div>
+
+                  <div class="c-grid-2">
+                    <div class="c-field">
+                      <label class="c-label">Impact</label>
+                      <select v-model="editRisk.impact" class="c-select">
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                    </div>
+                    <div class="c-field">
+                      <label class="c-label">Likelihood</label>
+                      <select v-model="editRisk.likelihood" class="c-select">
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="c-field">
+                    <label class="c-label">Treatment</label>
+                    <textarea v-model="editRisk.treatment" class="c-textarea" rows="3"></textarea>
+                  </div>
+
+                  <div class="c-grid-2">
+                    <div class="c-field">
+                      <label class="c-label">Link type</label>
+                      <select v-model="editRisk.link_type" class="c-select">
+                        <option value="none">None</option>
+                        <option value="incident">Incident</option>
+                        <option value="requirement">Requirement ID</option>
+                        <option value="operation_step">Operation</option>
+                      </select>
+                    </div>
+                    <div class="c-field">
+                      <label class="c-label">Link target</label>
+                      <select v-model="editRisk.link_id" class="c-select" :disabled="editRisk.link_type === 'none'">
+                        <option :value="null">Select...</option>
+                        <option v-if="editRisk.link_type === 'incident'" v-for="opt in incidentOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+                        <option v-if="editRisk.link_type === 'requirement'" v-for="opt in requirementOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+                        <option v-if="editRisk.link_type === 'operation_step'" v-for="opt in operationOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="c-row" style="justify-content: flex-end; gap: 8px; margin-top: 10px">
+                    <button class="c-btn c-btn-secondary" @click="cancelEdit">Cancel</button>
+                    <button class="c-btn c-btn-primary" @click="saveEdit">Save</button>
+                  </div>
+                </div>
+              </td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
